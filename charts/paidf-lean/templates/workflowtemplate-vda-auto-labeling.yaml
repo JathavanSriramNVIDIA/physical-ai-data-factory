@@ -1,0 +1,172 @@
+{{- if .Values.vda.enabled }}
+{{- $endpoint := .Values.artifactRepository.endpoint -}}
+{{- if eq .Values.artifactRepository.mode "minio" -}}
+{{- $endpoint = printf "%s-minio:9000" .Release.Name -}}
+{{- end -}}
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: paidf-vda-auto-labeling
+  labels:
+{{ include "paidf-lean.labels" . | indent 4 }}
+spec:
+{{ include "paidf-lean.workflowDefaults" . | indent 2 }}
+  entrypoint: pipeline
+  arguments:
+    parameters:
+      - name: video-key
+        value: datasets/vda-demo/input.mp4
+      - name: config-key
+        value: configs/vda-city-traffic.tgz
+      - name: output-prefix
+        value: runs/vda-auto-labeling
+      - name: super-resolution-enabled
+        value: {{ .Values.vda.superResolutionEnabled | quote }}
+      - name: vlm-url
+        value: {{ .Values.endpoints.vlm.url | quote }}
+      - name: vlm-model
+        value: {{ .Values.endpoints.vlm.model | quote }}
+      - name: llm-url
+        value: {{ .Values.endpoints.llm.url | quote }}
+      - name: llm-model
+        value: {{ .Values.endpoints.llm.model | quote }}
+  templates:
+    - name: pipeline
+      dag:
+        tasks:
+          - name: auto-label-original
+            template: auto-label-original
+
+    - name: auto-label-original
+      inputs:
+        artifacts:
+          - name: video
+            path: /work/input/video.mp4
+            s3:
+              endpoint: {{ $endpoint | quote }}
+              bucket: {{ .Values.artifactRepository.bucket | quote }}
+              key: {{ include "paidf-lean.argo" "workflow.parameters.video-key" | quote }}
+              insecure: {{ .Values.artifactRepository.insecure }}
+              accessKeySecret:
+                name: {{ .Values.artifactRepository.accessKeySecret.name | quote }}
+                key: {{ .Values.artifactRepository.accessKeySecret.key | quote }}
+              secretKeySecret:
+                name: {{ .Values.artifactRepository.secretKeySecret.name | quote }}
+                key: {{ .Values.artifactRepository.secretKeySecret.key | quote }}
+          - name: config
+            path: /work/configs
+            s3:
+              endpoint: {{ $endpoint | quote }}
+              bucket: {{ .Values.artifactRepository.bucket | quote }}
+              key: {{ include "paidf-lean.argo" "workflow.parameters.config-key" | quote }}
+              insecure: {{ .Values.artifactRepository.insecure }}
+              accessKeySecret:
+                name: {{ .Values.artifactRepository.accessKeySecret.name | quote }}
+                key: {{ .Values.artifactRepository.accessKeySecret.key | quote }}
+              secretKeySecret:
+                name: {{ .Values.artifactRepository.secretKeySecret.name | quote }}
+                key: {{ .Values.artifactRepository.secretKeySecret.key | quote }}
+      outputs:
+        artifacts:
+          - name: pseudo-labeled
+            path: /work/output
+            s3:
+              endpoint: {{ $endpoint | quote }}
+              bucket: {{ .Values.artifactRepository.bucket | quote }}
+              key: {{ printf "%s/pseudo_labeled" (include "paidf-lean.argo" "workflow.parameters.output-prefix") | quote }}
+              insecure: {{ .Values.artifactRepository.insecure }}
+              accessKeySecret:
+                name: {{ .Values.artifactRepository.accessKeySecret.name | quote }}
+                key: {{ .Values.artifactRepository.accessKeySecret.key | quote }}
+              secretKeySecret:
+                name: {{ .Values.artifactRepository.secretKeySecret.name | quote }}
+                key: {{ .Values.artifactRepository.secretKeySecret.key | quote }}
+      volumes:
+        - name: model-cache
+          persistentVolumeClaim:
+            claimName: {{ include "paidf-lean.modelCacheClaim" . | quote }}
+        {{- if .Values.global.dshm.enabled }}
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: {{ .Values.global.dshm.sizeLimit | quote }}
+        {{- end }}
+      container:
+        image: {{ .Values.images.vdaAutoLabeling | quote }}
+        imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+        command: [bash, -lc]
+        args:
+          - |
+            set -euo pipefail
+            export UV_PROJECT_ENVIRONMENT=/opt/venv
+            unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY no_proxy NO_PROXY
+            export OPENAI_API_KEY="${OPENAI_API_KEY:-${VLM_API_KEY:-${LLM_API_KEY:-${NVIDIA_API_KEY:-}}}}"
+            export VLM_API_KEY="${VLM_API_KEY:-${OPENAI_API_KEY:-${NVIDIA_API_KEY:-}}}"
+            export LLM_API_KEY="${LLM_API_KEY:-${OPENAI_API_KEY:-${NVIDIA_API_KEY:-}}}"
+            export HF_TOKEN="${HF_TOKEN:-}"
+
+            cd /workspace
+            if [ -f docker/entrypoint.sh ]; then bash docker/entrypoint.sh; fi
+
+            resolve_model() {
+              local url="$1"
+              local explicit="$2"
+              if [ -n "$explicit" ]; then
+                printf '%s\n' "$explicit"
+                return
+              fi
+              python3 -c 'import json,sys,urllib.request; base=sys.argv[1].rstrip("/"); data=json.load(urllib.request.urlopen(base + "/models", timeout=30)); print(data["data"][0]["id"])' "$url"
+            }
+
+            VLM_URL='{{ include "paidf-lean.argo" "workflow.parameters.vlm-url" }}'
+            LLM_URL='{{ include "paidf-lean.argo" "workflow.parameters.llm-url" }}'
+            VLM_MODEL="$(resolve_model "$VLM_URL" '{{ include "paidf-lean.argo" "workflow.parameters.vlm-model" }}')"
+            LLM_MODEL="$(resolve_model "$LLM_URL" '{{ include "paidf-lean.argo" "workflow.parameters.llm-model" }}')"
+
+            mkdir -p /work/output
+            _pl_overrides=()
+            _question_bank="/work/configs/auto_labeling/question_bank.json"
+            if [ -f "${_question_bank}" ]; then
+              _bank_clean=$(mktemp --suffix=.json)
+              python3 -c "import json; d=json.load(open('${_question_bank}')); json.dump({'name':d['name'],'questions':d['questions']}, open('${_bank_clean}','w'))"
+              _pl_overrides+=("mcq_generation.window_metadata_extraction.question_bank_file=${_bank_clean}")
+            fi
+            _event_prompt="/work/configs/auto_labeling/prompts/event_analysis.md"
+            if [ -f "${_event_prompt}" ]; then
+              _pl_overrides+=("vlm_json.scene_prompt_file=${_event_prompt}" "vlm_json.events_prompt_file=${_event_prompt}")
+            fi
+
+            uv run python modules/cli.py \
+              --config /work/configs/auto_labeling/auto_labeling_config.yaml \
+              data.0.inputs.video_path=/work/input/video.mp4 \
+              data.0.output.out_dir=/work/output \
+              pipeline.model_cache_path={{ .Values.modelCache.mountPath }}/auto_labeling \
+              pipeline.gpu_ids=0 \
+              super_resolution.enabled='{{ include "paidf-lean.argo" "workflow.parameters.super-resolution-enabled" }}' \
+              endpoints.vlm.url="$VLM_URL" endpoints.vlm.model="$VLM_MODEL" \
+              endpoints.llm.url="$LLM_URL" endpoints.llm.model="$LLM_MODEL" \
+              "${_pl_overrides[@]}"
+        envFrom:
+          - secretRef:
+              name: {{ .Values.secrets.endpointApiKeys.name | quote }}
+              optional: true
+          - secretRef:
+              name: {{ .Values.secrets.hfToken.name | quote }}
+              optional: true
+        volumeMounts:
+          - name: model-cache
+            mountPath: {{ .Values.modelCache.mountPath | quote }}
+          {{- if .Values.global.dshm.enabled }}
+          - name: dshm
+            mountPath: /dev/shm
+          {{- end }}
+        resources:
+          requests:
+            cpu: {{ .Values.resources.vdaAutoLabeling.requests.cpu | quote }}
+            memory: {{ .Values.resources.vdaAutoLabeling.requests.memory | quote }}
+          limits:
+            cpu: {{ .Values.resources.vdaAutoLabeling.limits.cpu | quote }}
+            memory: {{ .Values.resources.vdaAutoLabeling.limits.memory | quote }}
+            {{ .Values.global.gpu.resourceName }}: {{ .Values.resources.vdaAutoLabeling.limits.gpu | quote }}
+{{ include "paidf-lean.gpuPlacement" . | indent 6 }}
+{{- end }}

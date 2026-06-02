@@ -49,6 +49,16 @@ for you:
 - **Video Data Augmentation** — see
   [docs/workflows/physical-ai-video-data-augmentation/launchable.md](docs/workflows/physical-ai-video-data-augmentation/launchable.md)
 
+### Experimental lean Kubernetes path
+
+For teams that want to run without OSMO, this repo also includes an
+experimental Helm chart at [`charts/paidf-lean/`](charts/paidf-lean/). It uses
+Argo Workflows as the DAG engine and UI, Kubernetes Secrets/PVCs for runtime
+state, and S3-compatible artifact storage instead of OSMO workflow/data
+services. See
+[`docs/kubernetes/lean-argo-migration.md`](docs/kubernetes/lean-argo-migration.md)
+for the migration model and current workflow coverage.
+
 To use a skill directly with your own agent, point the agent at the relevant
 `skills/<name>/SKILL.md` and follow its prompts. The skill handles flow
 selection, preconditions, data handoffs, and OSMO submit/monitor commands.

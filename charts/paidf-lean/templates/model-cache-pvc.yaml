@@ -1,0 +1,17 @@
+{{- if and .Values.modelCache.createPvc (not .Values.modelCache.existingClaim) }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Values.modelCache.pvcName }}
+  labels:
+{{ include "paidf-lean.labels" . | indent 4 }}
+spec:
+  accessModes:
+    - ReadWriteMany
+  resources:
+    requests:
+      storage: {{ .Values.modelCache.size | quote }}
+  {{- if .Values.modelCache.storageClassName }}
+  storageClassName: {{ .Values.modelCache.storageClassName | quote }}
+  {{- end }}
+{{- end }}

@@ -1,0 +1,15 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  generateName: vda-auto-labeling-
+spec:
+  workflowTemplateRef:
+    name: paidf-vda-auto-labeling
+  arguments:
+    parameters:
+      - name: video-key
+        value: datasets/vda-demo/input.mp4
+      - name: config-key
+        value: configs/vda-city-traffic.tgz
+      - name: output-prefix
+        value: runs/vda-demo/auto-label-001

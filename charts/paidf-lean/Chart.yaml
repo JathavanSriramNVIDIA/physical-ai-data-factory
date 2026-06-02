@@ -1,0 +1,23 @@
+apiVersion: v2
+name: paidf-lean
+description: Lean Kubernetes-native Physical AI Data Factory workflows using Argo Workflows.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+keywords:
+  - physical-ai
+  - data-generation
+  - argo-workflows
+  - gpu
+home: https://github.com/NVIDIA/physical-ai-data-factory
+dependencies:
+  - name: argo-workflows
+    alias: argoWorkflows
+    version: 1.0.14
+    repository: https://argoproj.github.io/argo-helm
+    condition: argoWorkflows.enabled
+  - name: minio
+    alias: minio
+    version: 17.0.22
+    repository: oci://registry-1.docker.io/bitnamicharts
+    condition: minio.enabled

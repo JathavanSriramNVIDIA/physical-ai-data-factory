@@ -1,0 +1,7 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  generateName: vda-model-cache-
+spec:
+  workflowTemplateRef:
+    name: paidf-vda-model-cache
