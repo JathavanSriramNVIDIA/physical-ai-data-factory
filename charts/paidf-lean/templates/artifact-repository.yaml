@@ -1,0 +1,30 @@
+{{- $endpoint := .Values.artifactRepository.endpoint -}}
+{{- if eq .Values.artifactRepository.mode "minio" -}}
+{{- $endpoint = printf "%s-minio:9000" .Release.Name -}}
+{{- end -}}
+{{- if and (ne .Values.artifactRepository.mode "minio") (not $endpoint) -}}
+{{- fail "artifactRepository.endpoint is required unless artifactRepository.mode=minio" -}}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Values.artifactRepository.configMapName }}
+  labels:
+{{ include "paidf-lean.labels" . | indent 4 }}
+  annotations:
+    workflows.argoproj.io/default-artifact-repository: default-v1
+data:
+  default-v1: |
+    archiveLogs: true
+    s3:
+      bucket: {{ .Values.artifactRepository.bucket | quote }}
+      keyPrefix: {{ .Values.artifactRepository.keyPrefix | quote }}
+      endpoint: {{ $endpoint | quote }}
+      region: {{ .Values.artifactRepository.region | quote }}
+      insecure: {{ .Values.artifactRepository.insecure }}
+      accessKeySecret:
+        name: {{ .Values.artifactRepository.accessKeySecret.name | quote }}
+        key: {{ .Values.artifactRepository.accessKeySecret.key | quote }}
+      secretKeySecret:
+        name: {{ .Values.artifactRepository.secretKeySecret.name | quote }}
+        key: {{ .Values.artifactRepository.secretKeySecret.key | quote }}

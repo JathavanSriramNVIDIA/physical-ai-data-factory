@@ -1,0 +1,163 @@
+global:
+  imagePullPolicy: IfNotPresent
+
+  # Use this imagePullSecret for nvcr.io if your cluster cannot pull anonymously.
+  imagePullSecrets: []
+
+  gpu:
+    resourceName: nvidia.com/gpu
+    nodeSelector: {}
+    tolerations:
+      - key: nvidia.com/gpu
+        operator: Exists
+        effect: NoSchedule
+
+  # Shared /dev/shm for Cosmos, AnomalyGen, and Isaac/Kit workloads.
+  dshm:
+    enabled: true
+    sizeLimit: 32Gi
+
+  # DIG rendering workloads need the OptiX denoiser binary mounted from the host.
+  nvoptix:
+    enabled: true
+    hostPath: /usr/share/nvidia/nvoptix.bin
+
+argoWorkflows:
+  enabled: true
+  server:
+    enabled: true
+  controller:
+    workflowNamespaces: []
+  crds:
+    install: true
+
+minio:
+  enabled: false
+  auth:
+    rootUser: paidf
+    rootPassword: paidf-minio-change-me
+  defaultBuckets: paidf-artifacts
+
+artifactRepository:
+  # external-s3 keeps the stack lean for production. Set minio.enabled=true and
+  # mode=minio for a one-namespace demo install.
+  mode: external-s3
+  configMapName: paidf-artifact-repository
+  bucket: paidf-artifacts
+  keyPrefix: argo
+  endpoint: ""
+  region: us-east-1
+  insecure: false
+  accessKeySecret:
+    name: paidf-object-store
+    key: accessKey
+  secretKeySecret:
+    name: paidf-object-store
+    key: secretKey
+  createSecret: false
+  accessKey: ""
+  secretKey: ""
+
+secrets:
+  hfToken:
+    create: false
+    name: paidf-hf-token
+    key: HF_TOKEN
+    value: ""
+  endpointApiKeys:
+    create: false
+    name: paidf-endpoint-api-keys
+    values:
+      OPENAI_API_KEY: ""
+      VLM_API_KEY: ""
+      LLM_API_KEY: ""
+      NVIDIA_API_KEY: ""
+
+modelCache:
+  # Existing PVC is the leanest operational model: populate it once with
+  # workflowtemplate/paidf-vda-model-cache, then reuse for all VDA workflows.
+  existingClaim: ""
+  mountPath: /models
+  createPvc: true
+  pvcName: paidf-model-cache
+  storageClassName: ""
+  size: 500Gi
+
+images:
+  base: nvcr.io/nvidia/base/ubuntu:22.04_20240212
+  vdaAugmentation: nvcr.io/nvidia/paidf-augmentation:1.0.0
+  vdaAutoLabeling: nvcr.io/nvidia/paidf-auto-labeling:1.0.0
+  digSimulation: nvcr.io/nvidia/paidf-simulation:1.0.0
+  digAugmentation: nvcr.io/nvidia/paidf-augmentation:1.0.0
+  digAnomalyGen: nvcr.io/nvidia/paidf-anomalygen:1.0.0
+
+endpoints:
+  waitForModels: true
+  vlm:
+    url: http://qwen3-vl.paidf-nims.svc.cluster.local:8000/v1
+    model: ""
+  llm:
+    url: http://qwen25-14b.paidf-nims.svc.cluster.local:8000/v1
+    model: ""
+  imageEdit:
+    url: http://qwen-image-edit-nvpcb-ovsl2sl.paidf-nims.svc.cluster.local:8000/v1
+    model: nvidia/Qwen-Image-Edit-NVPCB-OVSL2SL
+
+resources:
+  setup:
+    requests:
+      cpu: "2"
+      memory: 4Gi
+    limits:
+      cpu: "4"
+      memory: 8Gi
+  vdaAugmentation:
+    requests:
+      cpu: "8"
+      memory: 64Gi
+    limits:
+      cpu: "11"
+      memory: 100Gi
+      gpu: "1"
+  vdaAutoLabeling:
+    requests:
+      cpu: "8"
+      memory: 64Gi
+    limits:
+      cpu: "11"
+      memory: 128Gi
+      gpu: "1"
+  digRender:
+    requests:
+      cpu: "12"
+      memory: 96Gi
+    limits:
+      cpu: "16"
+      memory: 160Gi
+      gpu: "1"
+  digAugmentation:
+    requests:
+      cpu: "8"
+      memory: 64Gi
+    limits:
+      cpu: "12"
+      memory: 120Gi
+      gpu: "1"
+
+workflows:
+  serviceAccountName: ""
+  activeDeadlineSeconds: 86400
+  ttlStrategy:
+    secondsAfterSuccess: 604800
+    secondsAfterFailure: 1209600
+  podGC:
+    strategy: OnPodCompletion
+
+vda:
+  enabled: true
+  defaultCookbook: city_traffic
+  superResolutionEnabled: false
+
+dig:
+  enabled: false
+  defaultBoard: 0603_H100

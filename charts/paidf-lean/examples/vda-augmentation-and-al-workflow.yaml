@@ -1,0 +1,17 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  generateName: vda-augmentation-and-al-
+spec:
+  workflowTemplateRef:
+    name: paidf-vda-augmentation-and-al
+  arguments:
+    parameters:
+      - name: video-key
+        value: datasets/vda-demo/input.mp4
+      - name: config-key
+        value: configs/vda-city-traffic.tgz
+      - name: output-prefix
+        value: runs/vda-demo/run-001
+      - name: aug-index
+        value: "0"
